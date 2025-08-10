@@ -40,9 +40,14 @@ class GenieState(TypedDict):
     """State for the multi-agent Genie routing system."""
     messages: Annotated[List[Any], add_messages]
     query: str
+    routing_analysis: str
     selected_agent: str
     selected_space_id: str
+    available_agents: List[str]
+    routing_method: str  # "llm" or "keyword"
     genie_response: str
+    processing_time: float
+    correlation_id: str
 
 @dataclass
 class Config:
@@ -822,44 +827,301 @@ The framework is ready to make real Genie API calls once space IDs are configure
 
 # LangGraph Workflow for Studio Support
 def create_genie_workflow():
-    """Create LangGraph workflow for LangGraph Studio."""
+    """Create comprehensive LangGraph workflow for LangGraph Studio with detailed routing visibility."""
     
-    def route_query_node(state: GenieState) -> GenieState:
-        """Route query to appropriate agent."""
-        demo = RealGenieDemo()
-        space_id, agent_name = demo.select_agent(state["query"])
+    def analyze_query_node(state: GenieState) -> GenieState:
+        """Analyze the input query and prepare routing information."""
+        import uuid
+        from datetime import datetime
+        
+        # Handle different input formats from Studio vs direct calls
+        query = ""
+        if "query" in state and state["query"]:
+            query = state["query"]
+        elif "messages" in state and state["messages"]:
+            # Extract from messages if available
+            last_message = state["messages"][-1]
+            if hasattr(last_message, 'content'):
+                query = last_message.content
+            elif isinstance(last_message, dict) and 'content' in last_message:
+                query = last_message['content']
+            else:
+                query = str(last_message)
+        else:
+            # Handle raw string input from Studio
+            for key, value in state.items():
+                if isinstance(value, str) and len(value) > 5 and key not in ['correlation_id', 'routing_analysis', 'selected_agent', 'selected_space_id', 'routing_method', 'genie_response']:
+                    query = value
+                    break
+            
+            if not query:
+                query = "What are the best selling products?"  # Default fallback
+        
+        correlation_id = str(uuid.uuid4())[:8]
+        
+        # Get available agents
+        config = Config.from_env()
+        available_agents = []
+        if config.bakehouse_space:
+            available_agents.append("Bakehouse")
+        if config.weather_space:
+            available_agents.append("Weather")
+        if config.taxi_space:
+            available_agents.append("Taxi")
         
         return {
             **state,
-            "selected_agent": agent_name,
-            "selected_space_id": space_id
+            "query": query,
+            "correlation_id": correlation_id,
+            "available_agents": available_agents,
+            "processing_time": 0.0,
+            "routing_analysis": "",
+            "selected_agent": "",
+            "selected_space_id": "",
+            "routing_method": "",
+            "genie_response": ""
         }
     
-    def process_genie_node(state: GenieState) -> GenieState:
-        """Process query with selected Genie agent."""
+    def route_query_node(state: GenieState) -> GenieState:
+        """Enhanced routing with detailed analysis for debugging."""
+        from datetime import datetime
+        start_time = datetime.now()
+        
+        # Create a demo instance for routing
+        demo = RealGenieDemo()
+        query = state["query"]
+        
+        # Get routing analysis
+        if demo.llm_router:
+            routing_method = "llm"
+            try:
+                # Build available agents context for detailed analysis
+                available_agents = state["available_agents"]
+                agents_context = []
+                
+                if "Bakehouse" in available_agents:
+                    agents_context.append("Bakehouse: For bakery sales, revenue, product analysis, and business metrics")
+                if "Weather" in available_agents:
+                    agents_context.append("Weather: For weather forecasts, climate data, and meteorological information")
+                if "Taxi" in available_agents:
+                    agents_context.append("Taxi: For taxi transportation data, pickup locations, and Manhattan trip patterns")
+                
+                # Enhanced routing analysis prompt
+                system_prompt = f"""You are an intelligent agent router for a multi-agent Genie system. 
+Analyze the user's query and provide detailed routing analysis.
+
+Available agents:
+{chr(10).join(agents_context)}
+
+Provide your analysis in this format:
+QUERY_ANALYSIS: [Detailed analysis of the query intent and domain]
+SELECTED_AGENT: [Bakehouse/Weather/Taxi]
+CONFIDENCE: [High/Medium/Low]
+REASONING: [Why this agent was selected]"""
+
+                messages = [
+                    SystemMessage(content=system_prompt),
+                    HumanMessage(content=f"Analyze and route this query: {query}")
+                ]
+                
+                response = demo.llm_router.invoke(messages)
+                routing_analysis = response.content.strip()
+                
+                # Extract selected agent from analysis
+                if "SELECTED_AGENT: Bakehouse" in routing_analysis:
+                    selected_agent = "Bakehouse"
+                    selected_space_id = demo.config.bakehouse_space
+                elif "SELECTED_AGENT: Weather" in routing_analysis:
+                    selected_agent = "Weather"
+                    selected_space_id = demo.config.weather_space
+                elif "SELECTED_AGENT: Taxi" in routing_analysis:
+                    selected_agent = "Taxi"
+                    selected_space_id = demo.config.taxi_space
+                else:
+                    # Fallback
+                    selected_agent = "Bakehouse (Fallback)"
+                    selected_space_id = demo.config.bakehouse_space or "SIMULATION"
+                    routing_analysis += "\n\nFALLBACK: Could not parse agent selection, using fallback logic"
+                
+            except Exception as e:
+                routing_method = "keyword"
+                routing_analysis = f"LLM routing failed: {e}. Using keyword fallback."
+                selected_space_id, selected_agent = demo._keyword_route_agent(query)
+        else:
+            routing_method = "keyword"
+            selected_space_id, selected_agent = demo._keyword_route_agent(query)
+            routing_analysis = f"Keyword-based routing selected {selected_agent} based on query keywords."
+        
+        processing_time = (datetime.now() - start_time).total_seconds()
+        
+        return {
+            **state,
+            "routing_analysis": routing_analysis,
+            "selected_agent": selected_agent,
+            "selected_space_id": selected_space_id,
+            "routing_method": routing_method,
+            "processing_time": processing_time
+        }
+    
+    def should_use_bakehouse(state: GenieState) -> str:
+        """Conditional edge to route to Bakehouse agent."""
+        if state["selected_agent"].startswith("Bakehouse"):
+            return "bakehouse_agent"
+        elif state["selected_agent"].startswith("Weather"):
+            return "weather_agent"
+        elif state["selected_agent"].startswith("Taxi"):
+            return "taxi_agent"
+        else:
+            return "simulation_agent"
+    
+    def bakehouse_agent_node(state: GenieState) -> GenieState:
+        """Process query with Bakehouse Genie space."""
         demo = RealGenieDemo()
         
-        if state["selected_space_id"] == "SIMULATION":
-            response = demo.simulation_response(state["query"], "langgraph-studio")
-        else:
+        if state["selected_space_id"] and state["selected_space_id"] != "SIMULATION":
             response = demo.call_real_genie(state["selected_space_id"], state["query"])
+        else:
+            response = f"""🏠 **Bakehouse Agent Response**
+
+Query: {state['query']}
+Agent: {state['selected_agent']}
+Space ID: {state['selected_space_id'] or 'Not configured'}
+
+This would query the Bakehouse Genie space for bakery sales, revenue, and product data.
+Configure BAKEHOUSE_GENIE_SPACE_ID in .env for real API calls."""
         
         return {
             **state,
             "genie_response": response
         }
     
-    # Build workflow
+    def weather_agent_node(state: GenieState) -> GenieState:
+        """Process query with Weather Genie space."""
+        demo = RealGenieDemo()
+        
+        if state["selected_space_id"] and state["selected_space_id"] != "SIMULATION":
+            response = demo.call_real_genie(state["selected_space_id"], state["query"])
+        else:
+            response = f"""🌤️ **Weather Agent Response**
+
+Query: {state['query']}
+Agent: {state['selected_agent']}
+Space ID: {state['selected_space_id'] or 'Not configured'}
+
+This would query the Weather Genie space for weather forecasts and climate data.
+Configure WEATHER_GENIE_SPACE_ID in .env for real API calls."""
+        
+        return {
+            **state,
+            "genie_response": response
+        }
+    
+    def taxi_agent_node(state: GenieState) -> GenieState:
+        """Process query with Taxi Genie space."""
+        demo = RealGenieDemo()
+        
+        if state["selected_space_id"] and state["selected_space_id"] != "SIMULATION":
+            response = demo.call_real_genie(state["selected_space_id"], state["query"])
+        else:
+            response = f"""🚕 **Taxi Agent Response**
+
+Query: {state['query']}
+Agent: {state['selected_agent']}
+Space ID: {state['selected_space_id'] or 'Not configured'}
+
+This would query the Taxi Genie space for transportation data and trip patterns.
+Configure TAXI_GENIE_SPACE_ID in .env for real API calls."""
+        
+        return {
+            **state,
+            "genie_response": response
+        }
+    
+    def simulation_agent_node(state: GenieState) -> GenieState:
+        """Handle simulation mode when no real Genie spaces are configured."""
+        response = f"""🎭 **Simulation Mode**
+
+Query: {state['query']}
+Routing Analysis: {state['routing_analysis']}
+Selected Agent: {state['selected_agent']}
+Routing Method: {state['routing_method']}
+Available Agents: {', '.join(state['available_agents']) if state['available_agents'] else 'None configured'}
+
+❌ No Genie space IDs are configured. 
+
+To enable real Genie API calls, add to your .env file:
+- BAKEHOUSE_GENIE_SPACE_ID=your_space_id
+- WEATHER_GENIE_SPACE_ID=your_space_id  
+- TAXI_GENIE_SPACE_ID=your_space_id
+
+The routing system is working correctly and ready for real API calls once configured."""
+        
+        return {
+            **state,
+            "genie_response": response
+        }
+    
+    def finalize_response_node(state: GenieState) -> GenieState:
+        """Final processing and response formatting."""
+        from datetime import datetime
+        
+        # Add final timestamp and summary
+        final_response = f"""🎯 **Multi-Agent Genie System Response**
+
+**Query**: {state['query']}
+**Correlation ID**: {state['correlation_id']}
+**Routing Method**: {state['routing_method'].upper()}
+**Selected Agent**: {state['selected_agent']}
+**Processing Time**: {state['processing_time']:.3f}s
+
+**Routing Analysis**:
+{state['routing_analysis']}
+
+**Agent Response**:
+{state['genie_response']}
+
+---
+*Powered by LangGraph Studio | Timestamp: {datetime.now().strftime('%H:%M:%S')}*"""
+        
+        return {
+            **state,
+            "genie_response": final_response
+        }
+    
+    # Build the comprehensive workflow
     workflow = StateGraph(GenieState)
     
-    # Add nodes
-    workflow.add_node("route", route_query_node)
-    workflow.add_node("process", process_genie_node)
+    # Add all nodes
+    workflow.add_node("analyze_query", analyze_query_node)
+    workflow.add_node("route_query", route_query_node)
+    workflow.add_node("bakehouse_agent", bakehouse_agent_node)
+    workflow.add_node("weather_agent", weather_agent_node)
+    workflow.add_node("taxi_agent", taxi_agent_node)
+    workflow.add_node("simulation_agent", simulation_agent_node)
+    workflow.add_node("finalize_response", finalize_response_node)
     
-    # Define flow
-    workflow.set_entry_point("route")
-    workflow.add_edge("route", "process")
-    workflow.add_edge("process", END)
+    # Define the workflow flow
+    workflow.set_entry_point("analyze_query")
+    workflow.add_edge("analyze_query", "route_query")
+    
+    # Conditional routing based on selected agent
+    workflow.add_conditional_edges(
+        "route_query",
+        should_use_bakehouse,
+        {
+            "bakehouse_agent": "bakehouse_agent",
+            "weather_agent": "weather_agent", 
+            "taxi_agent": "taxi_agent",
+            "simulation_agent": "simulation_agent"
+        }
+    )
+    
+    # All agent nodes go to finalization
+    workflow.add_edge("bakehouse_agent", "finalize_response")
+    workflow.add_edge("weather_agent", "finalize_response")
+    workflow.add_edge("taxi_agent", "finalize_response")
+    workflow.add_edge("simulation_agent", "finalize_response")
+    workflow.add_edge("finalize_response", END)
     
     return workflow.compile()
 
@@ -867,17 +1129,73 @@ def create_genie_workflow():
 graph = create_genie_workflow()
 
 def demo_query(query: str) -> str:
-    """Demo function for LangGraph Studio."""
+    """Demo function for LangGraph Studio with enhanced debugging."""
     initial_state = {
         "messages": [HumanMessage(content=query)],
         "query": query,
+        "routing_analysis": "",
         "selected_agent": "",
         "selected_space_id": "",
-        "genie_response": ""
+        "available_agents": [],
+        "routing_method": "",
+        "genie_response": "",
+        "processing_time": 0.0,
+        "correlation_id": ""
     }
     
     result = graph.invoke(initial_state)
     return result["genie_response"]
+
+# Studio-compatible entry point that handles various input formats
+def studio_entry_point(input_data):
+    """Entry point for LangGraph Studio that handles different input formats."""
+    if isinstance(input_data, str):
+        query = input_data
+    elif isinstance(input_data, dict):
+        if "query" in input_data:
+            query = input_data["query"]
+        elif "input" in input_data:
+            query = input_data["input"]
+        elif "question" in input_data:
+            query = input_data["question"]
+        elif "text" in input_data:
+            query = input_data["text"]
+        elif "messages" in input_data and input_data["messages"]:
+            last_msg = input_data["messages"][-1]
+            if isinstance(last_msg, dict) and "content" in last_msg:
+                query = last_msg["content"]
+            else:
+                query = str(last_msg)
+        else:
+            # Take the first string value that looks like a query
+            for key, value in input_data.items():
+                if isinstance(value, str) and len(value) > 3:
+                    query = value
+                    break
+            else:
+                query = "What are the best selling products?"
+    else:
+        query = str(input_data)
+    
+    # Use the existing demo_query function
+    return demo_query(query)
+
+# Enhanced demo functions for LangGraph Studio
+def studio_demo_bakehouse() -> str:
+    """Demo Bakehouse agent from Studio."""
+    return demo_query("What are the top 5 best-selling products in the bakehouse?")
+
+def studio_demo_weather() -> str:
+    """Demo Weather agent from Studio."""
+    return demo_query("What's the weather forecast for New York City?")
+
+def studio_demo_taxi() -> str:
+    """Demo Taxi agent from Studio."""
+    return demo_query("Show me the busiest taxi pickup locations in Manhattan")
+
+def studio_demo_custom(query: str = "Tell me about sales performance") -> str:
+    """Demo with custom query from Studio."""
+    return demo_query(query)
 
 def main():
     """Main entry point."""
