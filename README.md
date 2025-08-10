@@ -1,19 +1,21 @@
-# Professional Multi-Agent Genie System
+# 🎉 Multi-Agent Genie System - LLM Routing
 
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
 [![Databricks](https://img.shields.io/badge/platform-Databricks-red.svg)](https://databricks.com/)
 [![MLflow](https://img.shields.io/badge/tracking-MLflow-green.svg)](https://mlflow.org/)
+[![LangGraph](https://img.shields.io/badge/framework-LangGraph-orange.svg)](https://langchain-ai.github.io/langgraph/)
 
-A streamlined, production-ready multi-agent system showcasing intelligent routing and orchestration with Databricks MLflow integration.
+A streamlined, production-ready multi-agent system showcasing intelligent LLM-based routing and orchestration with Databricks MLflow integration and LangGraph Studio support.
 
 ## ✨ Features
 
-- 🎯 **Intelligent Agent Routing** - Automatic query classification and agent selection
+- 🧠 **LLM-Powered Routing** - Intelligent query routing using Azure OpenAI with keyword fallback
+- 🎯 **Multi-Agent Architecture** - Specialized agents for different domains (Bakehouse, Weather, Taxi)
 - 📊 **MLflow Integration** - Complete experiment tracking and monitoring
-- 🔧 **Professional Setup** - One-command development environment
-- 🐛 **VS Code Integration** - Ready-to-use debugging configuration
+- 🔧 **LangGraph Studio** - Visual workflow development and debugging
 - 🔒 **Environment Security** - Secure credential management
-- 📈 **Comprehensive Reporting** - Detailed execution metrics and summaries
+- 📈 **Real Genie API Calls** - Actual Databricks Genie integration
+- 🎭 **Simulation Mode** - Development mode when Genie spaces not configured
 
 ## 🚀 Quick Start
 
@@ -26,14 +28,26 @@ chmod +x setup.sh && ./setup.sh
 ### 2. Configure Credentials
 
 ```bash
+cp .env.example .env
 nano .env
 ```
 
-Add your Databricks workspace URL and token:
+Add your credentials (see `.env.example` for required variables):
 
 ```env
+# Databricks (Required)
 DATABRICKS_HOST=https://your-workspace.cloud.databricks.com
-DATABRICKS_TOKEN=your_databricks_token_here
+DATABRICKS_TOKEN=your_databricks_token
+
+# Azure OpenAI for LLM Routing (Required for intelligent routing)
+AZURE_OPENAI_API_KEY=your_azure_openai_key
+AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/
+AZURE_DEPLOYMENT_NAME=your_deployment_name
+
+# Genie Space IDs (At least one required for real API calls)
+BAKEHOUSE_GENIE_SPACE_ID=your_bakehouse_space_id
+WEATHER_GENIE_SPACE_ID=your_weather_space_id
+TAXI_GENIE_SPACE_ID=your_taxi_space_id
 ```
 
 ### 3. Run Demo
@@ -43,11 +57,39 @@ source .venv/bin/activate
 python main.py
 ```
 
+### 4. LangGraph Studio (Optional)
+
+For visual workflow development:
+
+```bash
+# Install LangGraph CLI
+pip install langgraph-cli
+
+# Start LangGraph Studio
+langgraph dev
+```
+
+Then open http://localhost:8000 to see the visual workflow editor.
+
+## 🧠 LLM Routing System
+
+The system uses intelligent LLM-based routing to determine the best agent for each query:
+
+1. **LLM Analysis**: Azure OpenAI analyzes query intent and domain
+2. **Agent Mapping**: Routes to specialized agents (Bakehouse/Weather/Taxi)
+3. **Fallback Strategy**: Uses keyword matching if LLM routing fails
+4. **Simulation Mode**: Provides mock responses when no Genie spaces configured
+
 ## 🏗️ Project Structure
 
 ```
-ultra-minimal-demo/
-├── 📁 .vscode/           # VS Code configuration
+multi-agent-genie/
+├── 📁 .vscode/                    # VS Code configuration
+├── 📄 main.py                     # Main application with LLM routing
+├── 📄 langgraph.json             # LangGraph Studio configuration
+├── 📄 .env.example               # Environment template
+├── 📄 requirements.txt           # Python dependencies
+└── 📄 setup.sh                   # Setup script
 ├── 📁 .venv/             # Virtual environment (auto-created)
 ├── 📄 main.py            # Complete application
 ├── 📄 requirements.txt   # Dependencies

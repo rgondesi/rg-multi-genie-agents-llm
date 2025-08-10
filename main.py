@@ -22,12 +22,27 @@ try:
     from databricks.sdk.errors import DatabricksError
     import requests
     import json
+    from langchain_openai import AzureChatOpenAI
+    from langchain_core.messages import HumanMessage, SystemMessage
+    from langgraph.graph import StateGraph, END
+    from langgraph.graph.message import add_messages
+    from typing_extensions import TypedDict, Annotated
+    from typing import List
 except ImportError as e:
     print(f"❌ Missing dependency: {e}")
-    print("Run: pip install requests databricks-sdk mlflow python-dotenv")
+    print("Run: pip install -r requirements.txt")
     sys.exit(1)
 
 load_dotenv()
+
+# LangGraph State Definition
+class GenieState(TypedDict):
+    """State for the multi-agent Genie routing system."""
+    messages: Annotated[List[Any], add_messages]
+    query: str
+    selected_agent: str
+    selected_space_id: str
+    genie_response: str
 
 @dataclass
 class Config:
@@ -60,6 +75,7 @@ class RealGenieDemo:
         self.config = Config.from_env()
         self.client: Optional[WorkspaceClient] = None
         self.queries_processed = 0
+        self.llm_router: Optional[AzureChatOpenAI] = None
         self._setup()
     
     def _setup(self):
@@ -76,18 +92,97 @@ class RealGenieDemo:
             user = self.client.current_user.me()
             print(f"✅ Connected as: {user.display_name}")
             
+            # Setup LLM router if Azure OpenAI is configured
+            if all([os.getenv("AZURE_OPENAI_API_KEY"), os.getenv("AZURE_OPENAI_ENDPOINT"), os.getenv("AZURE_DEPLOYMENT_NAME")]):
+                self.llm_router = AzureChatOpenAI(
+                    azure_deployment=os.getenv("AZURE_DEPLOYMENT_NAME"),
+                    azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT"),
+                    api_key=os.getenv("AZURE_OPENAI_API_KEY"),
+                    api_version="2024-02-01",
+                    temperature=0.1
+                )
+                print("✅ LLM router initialized")
+            else:
+                print("⚠️ LLM router not configured - using keyword routing")
+            
             # Setup MLflow if configured
             if self.config.experiment_id:
                 mlflow.set_tracking_uri("databricks")
                 mlflow.set_experiment(experiment_id=self.config.experiment_id)
-                print(f"✅ MLflow experiment configured")
+                print("✅ MLflow experiment configured")
                 
         except Exception as e:
             print(f"❌ Connection failed: {e}")
             sys.exit(1)
     
     def select_agent(self, query: str) -> tuple[str, str]:
-        """Select appropriate agent for query."""
+        """Select appropriate agent using LLM or fallback to keyword routing."""
+        if self.llm_router:
+            return self._llm_route_agent(query)
+        else:
+            return self._keyword_route_agent(query)
+    
+    def _llm_route_agent(self, query: str) -> tuple[str, str]:
+        """Use LLM to intelligently route queries to appropriate agents."""
+        try:
+            # Build available agents context
+            available_agents = []
+            if self.config.bakehouse_space:
+                available_agents.append("Bakehouse: For bakery sales, revenue, product analysis, and business metrics")
+            if self.config.weather_space:
+                available_agents.append("Weather: For weather forecasts, climate data, and meteorological information")
+            if self.config.taxi_space:
+                available_agents.append("Taxi: For taxi transportation data, pickup locations, and Manhattan trip patterns")
+            
+            if not available_agents:
+                return "SIMULATION", "Simulation"
+            
+            # Create routing prompt
+            system_prompt = f"""You are an intelligent agent router for a multi-agent Genie system. 
+Your job is to analyze the user's query and select the most appropriate agent.
+
+Available agents:
+{chr(10).join(available_agents)}
+
+Rules:
+1. Analyze the intent and domain of the user's query
+2. Select the agent that best matches the query's domain
+3. If no agent is clearly suitable, select the first available agent
+4. Respond with ONLY the agent name: "Bakehouse", "Weather", or "Taxi"
+5. Do not include any explanation or additional text"""
+
+            messages = [
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=f"Route this query: {query}")
+            ]
+            
+            response = self.llm_router.invoke(messages)
+            selected_agent = response.content.strip()
+            
+            # Map to space ID
+            if selected_agent == "Bakehouse" and self.config.bakehouse_space:
+                return self.config.bakehouse_space, "Bakehouse"
+            elif selected_agent == "Weather" and self.config.weather_space:
+                return self.config.weather_space, "Weather"
+            elif selected_agent == "Taxi" and self.config.taxi_space:
+                return self.config.taxi_space, "Taxi"
+            else:
+                # Fallback to first available
+                if self.config.bakehouse_space:
+                    return self.config.bakehouse_space, "Bakehouse (Fallback)"
+                elif self.config.weather_space:
+                    return self.config.weather_space, "Weather (Fallback)"
+                elif self.config.taxi_space:
+                    return self.config.taxi_space, "Taxi (Fallback)"
+                else:
+                    return "SIMULATION", "Simulation"
+                    
+        except Exception as e:
+            print(f"⚠️ LLM routing failed: {e}, falling back to keyword routing")
+            return self._keyword_route_agent(query)
+    
+    def _keyword_route_agent(self, query: str) -> tuple[str, str]:
+        """Fallback keyword-based routing."""
         query_lower = query.lower()
         
         # Route based on keywords and available spaces
@@ -637,8 +732,14 @@ The framework is ready to make real Genie API calls once space IDs are configure
 
     def run(self):
         """Run the interactive demo."""
-        print("\n🤖 REAL Databricks Genie Demo")
-        print("=" * 50)
+        print("\n🤖 REAL Databricks Genie Demo with LLM Routing")
+        print("=" * 55)
+        
+        # Show routing configuration
+        if self.llm_router:
+            print("🧠 LLM-based intelligent routing enabled")
+        else:
+            print("🔤 Keyword-based routing (LLM not configured)")
         
         # Show configuration status
         available_spaces = []
@@ -651,6 +752,8 @@ The framework is ready to make real Genie API calls once space IDs are configure
             print("🚀 Will make ACTUAL API calls to Databricks Genie!")
         else:
             print("🎭 Running in simulation mode (configure Genie space IDs for real calls)")
+        
+        print("\n💡 Tip: Use 'langgraph dev' for visual workflow development")
         
         # Questions
         questions = [
@@ -716,6 +819,65 @@ The framework is ready to make real Genie API calls once space IDs are configure
         
         print("\n" + "=" * 70)
         input("Press Enter to continue...")
+
+# LangGraph Workflow for Studio Support
+def create_genie_workflow():
+    """Create LangGraph workflow for LangGraph Studio."""
+    
+    def route_query_node(state: GenieState) -> GenieState:
+        """Route query to appropriate agent."""
+        demo = RealGenieDemo()
+        space_id, agent_name = demo.select_agent(state["query"])
+        
+        return {
+            **state,
+            "selected_agent": agent_name,
+            "selected_space_id": space_id
+        }
+    
+    def process_genie_node(state: GenieState) -> GenieState:
+        """Process query with selected Genie agent."""
+        demo = RealGenieDemo()
+        
+        if state["selected_space_id"] == "SIMULATION":
+            response = demo.simulation_response(state["query"], "langgraph-studio")
+        else:
+            response = demo.call_real_genie(state["selected_space_id"], state["query"])
+        
+        return {
+            **state,
+            "genie_response": response
+        }
+    
+    # Build workflow
+    workflow = StateGraph(GenieState)
+    
+    # Add nodes
+    workflow.add_node("route", route_query_node)
+    workflow.add_node("process", process_genie_node)
+    
+    # Define flow
+    workflow.set_entry_point("route")
+    workflow.add_edge("route", "process")
+    workflow.add_edge("process", END)
+    
+    return workflow.compile()
+
+# Export graph for LangGraph Studio
+graph = create_genie_workflow()
+
+def demo_query(query: str) -> str:
+    """Demo function for LangGraph Studio."""
+    initial_state = {
+        "messages": [HumanMessage(content=query)],
+        "query": query,
+        "selected_agent": "",
+        "selected_space_id": "",
+        "genie_response": ""
+    }
+    
+    result = graph.invoke(initial_state)
+    return result["genie_response"]
 
 def main():
     """Main entry point."""

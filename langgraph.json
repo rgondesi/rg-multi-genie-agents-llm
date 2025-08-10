@@ -1,0 +1,19 @@
+{
+  "dependencies": [
+    "langchain",
+    "langgraph", 
+    "langchain-core",
+    "langchain-openai",
+    "python-dotenv",
+    "typing-extensions",
+    "mlflow",
+    "databricks-sdk",
+    "requests",
+    "pandas",
+    "numpy"
+  ],
+  "graphs": {
+    "multi_agent_genie": "./main.py:graph"
+  },
+  "env": ".env"
+}

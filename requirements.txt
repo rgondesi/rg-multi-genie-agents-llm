@@ -7,7 +7,9 @@ databricks-langchain>=0.1.0
 # Language Models and AI
 langchain>=0.1.0
 langchain-core>=0.1.0
+langchain-openai>=0.1.0
 langgraph>=0.0.60
+typing-extensions>=4.8.0
 
 # Environment and Configuration
 python-dotenv>=1.0.0

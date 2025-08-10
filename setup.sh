@@ -321,7 +321,7 @@ print_completion_summary() {
 
 # Main execution
 main() {
-    echo "🚀 Professional Multi-Agent Genie System Setup"
+    echo "🚀 Multi-Agent Genie System Setup"
     echo "=============================================="
     echo ""
     
