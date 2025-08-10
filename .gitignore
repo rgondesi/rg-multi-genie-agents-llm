@@ -35,6 +35,9 @@ share/python-wheels/
 mlruns/
 mlartifacts/
 
+# LangGraph Studio runtime
+.langgraph_api/
+
 # IDE
 .vscode/
 .idea/
