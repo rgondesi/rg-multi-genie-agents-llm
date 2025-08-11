@@ -4,30 +4,12 @@
 
 # ✅ CORRECT: Input formats that work in LangGraph Studio
 
-## Option 1: Simple string input
+# Run -> langgraph dev
 
-"What are the best selling products in the bakehouse?"
-
-## Option 2: Dictionary with 'input' key
-
-{
-"input": "What's the weather forecast for New York?"
-}
-
-## Option 3: Dictionary with 'query' key
+# Once Langgraph is up, submit the query below: Dictionary with 'query' key
 
 {
 "query": "Show me taxi pickup data for Manhattan"
-}
-
-## Option 4: Message format
-
-{
-"messages": [
-{
-"content": "Tell me about sales performance"
-}
-]
 }
 
 # 🎯 Test Queries for LangGraph Studio:
